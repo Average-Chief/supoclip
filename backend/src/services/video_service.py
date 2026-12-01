@@ -2555,6 +2555,7 @@ class VideoService:
                         65, "Downloading selected segments...", "processing"
                     )
                 section_error = None
+                fallback_errors: list[str] = []
                 try:
                     if source_type in {"twitch", "kick"}:
                         video_path = await run_stream_download(
@@ -2607,6 +2608,7 @@ class VideoService:
                         video_path = await VideoService.download_video(
                             url, task_id=task_id, quality=download_quality, budget=job_budget,
                             skip_proxy=not isinstance(section_error, PartialDownloadUnavailable),
+                            errors=fallback_errors,
                             progress_callback=progress_callback, download_progress=65,
                         )
                         video_path = preserve_geo_restriction(video_path, section_error)
@@ -2618,7 +2620,16 @@ class VideoService:
                         if source_range is None:
                             await run_in_thread(persist_cache_sidecar, video_path)
                 if not video_path:
-                    raise Exception("Failed to download selected segments") from section_error
+                    details = []
+                    if section_error is not None:
+                        details.append(f"section download: {public_download_error(section_error)}")
+                    if source_type not in {"twitch", "kick"} and fallback_errors:
+                        details.append(
+                            "full-download fallback: "
+                            + "; ".join(public_download_error(error) for error in fallback_errors)
+                        )
+                    detail_text = f" ({' | '.join(details)})" if details else ""
+                    raise Exception(f"Failed to download selected segments{detail_text}") from section_error
                 # Transcription used the audio download. The picture is only
                 # available now, so the 1080p/60 cap has to run again or a
                 # section download stays at the source resolution.

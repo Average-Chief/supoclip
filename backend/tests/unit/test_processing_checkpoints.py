@@ -51,7 +51,8 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(VideoService, "analyze_transcript", analysis)
     monkeypatch.setattr(VideoService, "_refine_segment_openings", lambda s, *_: s)
     monkeypatch.setattr(VideoService, "_drop_static_segments", lambda _, s: s)
-    monkeypatch.setattr(VideoService, "download_video", AsyncMock(return_value=None))
+    download = AsyncMock(return_value=None)
+    monkeypatch.setattr(VideoService, "download_video", download)
     state = {"checkpoint": {}, "fail_sections": True, "downloaded_plans": []}
 
     def materialize(_url, _id, selected, **_kwargs):
@@ -71,7 +72,7 @@ def pipeline(tmp_path, monkeypatch):
             checkpoint=copy.deepcopy(state["checkpoint"]), checkpoint_callback=save, **kwargs,
         )
 
-    yield SimpleNamespace(run=run, state=state, source=source, words=words,
+    yield SimpleNamespace(run=run, state=state, source=source, words=words, download=download,
                           transcription=transcription, analysis=analysis, config=config)
     set_config_override(None)
 
@@ -93,6 +94,28 @@ async def test_section_failure_reuses_paid_stages_and_restores_missing_word_timi
     assert p.state["downloaded_plans"][0] == p.state["downloaded_plans"][1]
     assert json.loads(p.source.with_suffix(".transcript_cache.json").read_text())["words"] == p.words["words"]
     assert p.state["checkpoint"]["segments"] == result["segments_to_render"]
+
+
+@pytest.mark.asyncio
+async def test_selected_segment_failure_includes_redacted_section_and_fallback_causes(pipeline):
+    p = pipeline
+
+    async def failed_full_download(*_args, errors=None, **_kwargs):
+        errors.extend([
+            "HTTP Error 502: Tunnel connection failed for https://media.example/video?token=secret",
+            "provider timed out",
+        ])
+        return None
+
+    p.download.side_effect = failed_full_download
+    with pytest.raises(Exception, match="Failed to download selected segments") as result:
+        await p.run()
+
+    message = str(result.value)
+    assert "section download: Tunnel connection failed: 502 NO_HOST_CONNECTION" in message
+    assert "full-download fallback: HTTP Error 502: Tunnel connection failed for [url]; provider timed out" in message
+    assert "media.example" not in message
+    assert "secret" not in message
 
 
 @pytest.mark.asyncio
