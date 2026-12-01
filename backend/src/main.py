@@ -8,9 +8,10 @@ This is the new main entry point with:
 - Thread pool for blocking operations
 """
 
-from contextlib import asynccontextmanager
+import asyncio
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -327,6 +328,28 @@ def create_app(
         return JSONResponse(
             status_code=503,
             content={"status": "unhealthy", "worker": "unavailable"},
+        )
+
+    @app.get("/health/youtube-proxy")
+    async def check_youtube_proxy_health():
+        """Check YouTube connectivity through the configured residential proxy."""
+        from .youtube_proxy import probe_youtube_proxy, proxy_configured, public_download_error
+
+        if not proxy_configured():
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unhealthy", "proxy": "unavailable"},
+            )
+        try:
+            healthy = await asyncio.to_thread(probe_youtube_proxy, 3.0)
+        except Exception as exc:
+            logger.warning("YouTube proxy health check failed: %s", public_download_error(exc))
+            healthy = False
+        if healthy:
+            return {"status": "healthy", "proxy": "connected"}
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "proxy": "unavailable"},
         )
 
     @app.get("/health/storage")

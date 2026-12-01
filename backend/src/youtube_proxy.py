@@ -232,6 +232,24 @@ def proxy_configured(config=None) -> bool:
     return bool((getattr(runtime, "youtube_proxy_url", "") or "").strip())
 
 
+def probe_youtube_proxy(timeout_seconds: float = 3.0, config=None) -> bool:
+    """Verify YouTube is reachable through the configured proxy."""
+    if not proxy_configured(config):
+        return False
+
+    from yt_dlp.networking import Request
+
+    options = base_proxy_params(
+        task_id="service-status",
+        video_id="service-status",
+        config=config,
+    )
+    options["_youtube_deadline"] = time.monotonic() + max(1.0, timeout_seconds)
+    with _proxy_client(options) as client:
+        with client.urlopen(Request("https://www.youtube.com/generate_204")) as response:
+            return response.status == 204
+
+
 def capped_height(value: int | None = None, config=None) -> int:
     """Never request above 1080p. Lower env values are honored."""
     runtime = trial_config(config or get_config())
